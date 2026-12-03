@@ -33,14 +33,14 @@ service firebase.storage {
     }
 
     function isRestaurantOwnerRecord(restaurantId) {
-      return isVerifiedUser() &&
+      return request.auth != null &&
         isValidId(restaurantId) &&
         firestore.exists(restaurantDocPath(restaurantId)) &&
         firestore.get(restaurantDocPath(restaurantId)).data.ownerId == request.auth.uid;
     }
 
     function isActiveStaffWithRole(restaurantId, allowedRoles) {
-      return isVerifiedUser() &&
+      return request.auth != null &&
         isValidId(restaurantId) &&
         firestore.exists(staffDocPath(restaurantId)) &&
         firestore.get(staffDocPath(restaurantId)).data.status in ['ACTIVE', 'active'] &&
@@ -48,7 +48,7 @@ service firebase.storage {
     }
 
     function hasCustomPermission(restaurantId, permission) {
-      return isVerifiedUser() &&
+      return request.auth != null &&
         isValidId(restaurantId) &&
         firestore.exists(staffDocPath(restaurantId)) &&
         firestore.get(staffDocPath(restaurantId)).data.status in ['ACTIVE', 'active'] &&
@@ -67,7 +67,7 @@ service firebase.storage {
     function canManageBrandingAssets(restaurantId) {
       return isPlatformAdmin() ||
         isRestaurantOwnerRecord(restaurantId) ||
-        isActiveStaffWithRole(restaurantId, ['OWNER', 'ADMIN', 'owner', 'admin']);
+        isActiveStaffWithRole(restaurantId, ['OWNER', 'ADMIN', 'MANAGER', 'owner', 'admin', 'manager']);
     }
 
     function canAccessMenuScans(restaurantId) {
