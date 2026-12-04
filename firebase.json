@@ -1,6 +1,6 @@
 {
   "firestore": {
-    "database": "ai-studio-4023e310-8e1a-4103-97d3-4c47450d12f0",
+    "database": "ai-studio-tableline-0a4645fb-4e87-4ced-b621-21bb7cb3a48a",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
