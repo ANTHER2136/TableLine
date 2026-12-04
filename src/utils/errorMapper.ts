@@ -10,7 +10,7 @@ function extractErrorCode(error: unknown): string {
   if (typeof error === 'object' && error !== null) {
     const maybeCode = (error as { code?: unknown }).code;
     if (typeof maybeCode === 'string' && maybeCode.trim().length > 0) {
-      return maybeCode.trim();
+      return maybeCode.trim().replace(/^firestore\//, '');
     }
   }
 
@@ -20,11 +20,24 @@ function extractErrorCode(error: unknown): string {
     if (msg.startsWith('{') && msg.includes('"operationType"')) {
       try {
         const parsed = JSON.parse(msg) as { error?: string };
-        if (parsed.error?.toLowerCase().includes('permission')) {
+        const inner = (parsed.error || '').toLowerCase();
+        if (inner.includes('permission-denied') || inner.includes('missing or insufficient permissions')) {
           return 'permission-denied';
         }
-        if (parsed.error?.toLowerCase().includes('offline')) {
+        if (inner.includes('unauthenticated')) {
+          return 'unauthenticated';
+        }
+        if (inner.includes('already-exists')) {
+          return 'already-exists';
+        }
+        if (inner.includes('offline') || inner.includes('unavailable')) {
           return 'unavailable';
+        }
+        if (inner.includes('deadline-exceeded') || inner.includes('timeout')) {
+          return 'deadline-exceeded';
+        }
+        if (inner.includes('quota exceeded') || inner.includes('resource-exhausted')) {
+          return 'resource-exhausted';
         }
       } catch {
         // Fall through to substring checks
@@ -35,11 +48,18 @@ function extractErrorCode(error: unknown): string {
       const match = msg.match(/auth\/[a-z-]+/);
       if (match) return match[0];
     }
-    if (msg.toLowerCase().includes('permission')) return 'permission-denied';
-    if (msg.toLowerCase().includes('offline') || msg.toLowerCase().includes('network')) {
+    const lower = msg.toLowerCase();
+    if (lower.includes('unauthenticated')) return 'unauthenticated';
+    if (lower.includes('already exists') || lower.includes('already-exists')) return 'already-exists';
+    if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+      return 'permission-denied';
+    }
+    if (lower.includes('offline') || lower.includes('network')) {
       return 'network-error';
     }
-    if (msg.toLowerCase().includes('quota exceeded')) return 'resource-exhausted';
+    if (lower.includes('quota exceeded') || lower.includes('resource-exhausted')) {
+      return 'resource-exhausted';
+    }
   }
 
   return 'unknown';
@@ -56,6 +76,10 @@ export function mapFirebaseError(error: unknown, fallbackMessage?: string): Frie
     const code = extractErrorCode(error);
     const userMessage = (error as { userMessage: string }).userMessage.trim();
     const titleByCode: Record<string, string> = {
+      'validation-error': 'Check your details',
+      'slug-taken': 'Menu link already taken',
+      'restaurant-exists': 'Restaurant already exists',
+      unauthenticated: 'Session expired',
       'invalid-file': 'Invalid file',
       'invalid-file-type': 'Invalid file',
       'invalid-file-content': 'Invalid file',
@@ -67,6 +91,10 @@ export function mapFirebaseError(error: unknown, fallbackMessage?: string): Frie
       'invalid-ai-response': 'Unable to read menu',
       'no-menu-detected': 'No menu detected',
       'network-error': 'Network connection failed',
+      unavailable: 'Connection unavailable',
+      'deadline-exceeded': 'Request timed out',
+      'resource-exhausted': 'Service quota reached',
+      'permission-denied': 'Permission denied',
       unauthorized: 'Session expired',
       forbidden: 'Access restricted',
       'email-not-verified': 'Email verification required',
@@ -146,13 +174,20 @@ export function mapFirebaseError(error: unknown, fallbackMessage?: string): Frie
         title: 'Popup blocked',
         message: 'Your browser blocked the sign-in popup. Allow popups for this site and try again.',
       };
+    case 'unauthenticated':
+      return {
+        code,
+        title: 'Session expired',
+        message: 'Your sign-in session is missing or expired. Please sign in again and retry.',
+      };
     case 'auth/network-request-failed':
     case 'network-error':
     case 'unavailable':
+    case 'deadline-exceeded':
       return {
         code,
         title: 'Connection unavailable',
-        message: 'Network connection failed. Please check your connection and try again.',
+        message: 'Network connection failed or timed out. Please check your connection and try again.',
       };
     case 'permission-denied':
       return {
@@ -166,11 +201,18 @@ export function mapFirebaseError(error: unknown, fallbackMessage?: string): Frie
         title: 'Service quota reached',
         message: 'The daily database quota has been reached. Please try again later.',
       };
+    case 'already-exists':
     case 'slug-taken':
       return {
-        code,
+        code: 'slug-taken',
         title: 'Menu link already taken',
         message: 'That restaurant web address is already in use. Choose another slug to continue.',
+      };
+    case 'restaurant-exists':
+      return {
+        code,
+        title: 'Restaurant already created',
+        message: 'Your account already has a restaurant workspace. Opening your dashboard instead.',
       };
     case 'email-not-verified':
       return {

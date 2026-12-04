@@ -29,7 +29,7 @@ service cloud.firestore {
 
     function isPlatformAdmin() {
       return isVerifiedUser() &&
-        request.auth.token.email == 'harkiratcourse36@gmail.com';
+        request.auth.token.email == 'shankaronkar121@gmail.com';
     }
 
     function isValidId(id) {
@@ -473,8 +473,9 @@ service cloud.firestore {
 
     function isValidDayBusinessHours(dayObj) {
       return dayObj is map &&
-        dayObj.keys().hasAll(['enabled', 'windows']) &&
-        dayObj.keys().hasOnly(['enabled', 'windows']) &&
+        dayObj.size() == 2 &&
+        ('enabled' in dayObj) &&
+        ('windows' in dayObj) &&
         dayObj.enabled is bool &&
         dayObj.windows is list &&
         dayObj.windows.size() <= 6 &&
@@ -572,6 +573,48 @@ service cloud.firestore {
         (!('newOrderSound' in ns) || ns.newOrderSound is bool) &&
         (!('browserNotifications' in ns) || ns.browserNotifications is bool) &&
         (!('orderStatusNotifications' in ns) || ns.orderStatusNotifications is bool);
+    }
+
+    function isValidBusinessHoursMutation(data) {
+      return ('updatedAt' in data) &&
+        data.updatedAt is timestamp &&
+        ('businessHours' in data) &&
+        isValidWeeklyBusinessHours(data.businessHours) &&
+        ('manualStatusOverride' in data) &&
+        isValidManualOverride(data.manualStatusOverride) &&
+        (!('manualOverrideReason' in data) || (data.manualOverrideReason is string && data.manualOverrideReason.size() <= 160)) &&
+        (!('isOpen' in data) || data.isOpen is bool);
+    }
+
+    function isValidPublicGeneralMutation(data) {
+      return ('updatedAt' in data) &&
+        data.updatedAt is timestamp &&
+        ('name' in data) && data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        ('description' in data) && data.description is string && data.description.size() <= 500 &&
+        ('city' in data) && data.city is string && data.city.size() <= 100 &&
+        ('state' in data) && data.state is string && data.state.size() <= 100 &&
+        (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 20)) &&
+        ('country' in data) && data.country is string && data.country.size() <= 100 &&
+        ('currency' in data) && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 10 &&
+        ('timezone' in data) && data.timezone is string && data.timezone.size() >= 2 && data.timezone.size() <= 64 &&
+        (!('socialLinks' in data) || isValidSocialLinks(data.socialLinks));
+    }
+
+    function isValidRestaurantGeneralMutation(data) {
+      return isValidPublicGeneralMutation(data) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+        (!('website' in data) || isSafeOptionalUrl(data.website)) &&
+        (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 120)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+        (!('addressLine2' in data) || (data.addressLine2 is string && data.addressLine2.size() <= 200));
+    }
+
+    function isValidNotificationMutation(data) {
+      return ('updatedAt' in data) &&
+        data.updatedAt is timestamp &&
+        ('notificationSettings' in data) &&
+        isValidNotificationSettings(data.notificationSettings);
     }
 
     function isValidRestaurant(data) {
@@ -1271,6 +1314,21 @@ service cloud.firestore {
             (isPlatformAdmin() || isRestaurantManagerForData(existing().restaurantId, existing()))
           ) ||
           (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'businessHours', 'manualStatusOverride', 'manualOverrideReason', 'isOpen', 'updatedAt'
+            ]) &&
+            isValidBusinessHoursMutation(incoming()) &&
+            (isPlatformAdmin() || isRestaurantAdmin(existing().restaurantId))
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'city', 'state', 'pincode',
+              'country', 'currency', 'timezone', 'socialLinks', 'updatedAt'
+            ]) &&
+            isValidPublicGeneralMutation(incoming()) &&
+            (isPlatformAdmin() || isRestaurantAdmin(existing().restaurantId))
+          ) ||
+          (
             isValidPublicRestaurant(incoming()) &&
             (
               isPlatformAdmin() ||
@@ -1357,6 +1415,30 @@ service cloud.firestore {
             ]) &&
             isValidRestaurantBrandingMutation(incoming()) &&
             (isPlatformAdmin() || isRestaurantManagerForData(restaurantId, existing()))
+          ) ||
+          (
+            incoming().slug == existing().slug &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'businessHours', 'manualStatusOverride', 'manualOverrideReason', 'isOpen', 'updatedAt'
+            ]) &&
+            isValidBusinessHoursMutation(incoming()) &&
+            (isPlatformAdmin() || isRestaurantAdmin(restaurantId))
+          ) ||
+          (
+            incoming().slug == existing().slug &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'phone', 'email', 'website', 'whatsapp',
+              'address', 'addressLine2', 'city', 'state', 'pincode', 'country',
+              'currency', 'timezone', 'socialLinks', 'updatedAt'
+            ]) &&
+            isValidRestaurantGeneralMutation(incoming()) &&
+            (isPlatformAdmin() || isRestaurantAdmin(restaurantId))
+          ) ||
+          (
+            incoming().slug == existing().slug &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['notificationSettings', 'updatedAt']) &&
+            isValidNotificationMutation(incoming()) &&
+            (isPlatformAdmin() || isRestaurantAdmin(restaurantId))
           ) ||
           (
             isValidRestaurant(incoming()) &&

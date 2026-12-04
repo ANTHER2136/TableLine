@@ -90,7 +90,11 @@ function normalizeServerDatabaseId(value: string | undefined): string | undefine
     lower === 'null' ||
     lower === 'undefined' ||
     lower === 'default' ||
-    lower === '(default)'
+    lower === '(default)' ||
+    lower === 'na' ||
+    lower === 'n/a' ||
+    lower === 'empty' ||
+    lower === '-'
   ) {
     return undefined;
   }
@@ -355,7 +359,7 @@ async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUse
   };
 }
 
-const PLATFORM_ADMIN_EMAIL = 'harkiratcourse36@gmail.com';
+const PLATFORM_ADMIN_EMAIL = 'shankaronkar121@gmail.com';
 const MENU_SCAN_ALLOWED_ROLES = new Set(['OWNER', 'ADMIN', 'MANAGER']);
 
 /**

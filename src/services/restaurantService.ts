@@ -10,10 +10,11 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
 import { AppServiceError, handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { MemberStatus, UserRole } from '../constants/roles';
 import { VALIDATION_LIMITS } from '../constants/defaults';
+import { syncUserProfile } from './authService';
 import type {
   CreateRestaurantInput,
   MenuCategory,
@@ -26,8 +27,42 @@ import type {
 import { generateSlug, isValidSlug } from '../utils/slug';
 import { sanitizeCreateRestaurantInput, validateCreateRestaurantInput } from '../utils/validators';
 
+export interface CreateRestaurantOptions {
+  allowAdditional?: boolean;
+}
+
+const inFlightCreateByUid = new Map<string, Promise<{ restaurantId: string; slug: string }>>();
+
+function getFirebaseErrorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const raw = String((error as { code?: unknown }).code || '').trim();
+    if (raw) return raw.replace(/^firestore\//, '');
+  }
+  if (error instanceof Error) {
+    const lower = error.message.toLowerCase();
+    if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+      return 'permission-denied';
+    }
+    if (lower.includes('unauthenticated')) return 'unauthenticated';
+    if (lower.includes('already-exists')) return 'already-exists';
+    if (lower.includes('unavailable') || lower.includes('offline')) return 'unavailable';
+    if (lower.includes('deadline-exceeded')) return 'deadline-exceeded';
+    if (lower.includes('resource-exhausted')) return 'resource-exhausted';
+  }
+  return 'unknown';
+}
+
+function logRestaurantCreateDiag(step: string, path: string, errorCode?: string): void {
+  if (!import.meta.env.DEV) return;
+  console.info(`[RESTAURANT CREATE] step: ${step}`);
+  console.info(`[RESTAURANT CREATE] path: ${path}`);
+  if (errorCode) {
+    console.error(`[RESTAURANT CREATE] Firebase error code: ${errorCode}`);
+  }
+}
+
 /**
- * Checks if a public restaurant slug is available.
+ * Checks if a public restaurant slug is available via single-document lookup (never lists restaurants).
  */
 export async function checkSlugAvailability(rawSlug: string): Promise<boolean> {
   const slug = generateSlug(rawSlug);
@@ -36,126 +71,292 @@ export async function checkSlugAvailability(rawSlug: string): Promise<boolean> {
   }
 
   const path = `publicRestaurants/${slug}`;
+  logRestaurantCreateDiag('check-slug-availability', path);
   try {
     const snap = await getDoc(doc(db, 'publicRestaurants', slug));
     return !snap.exists();
   } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code || '').toLowerCase()
-        : '';
-    const msg = error instanceof Error ? error.message.toLowerCase() : '';
-    if (code.includes('permission-denied') || msg.includes('permission')) {
+    const code = getFirebaseErrorCode(error);
+    logRestaurantCreateDiag('check-slug-availability', path, code);
+    if (code === 'permission-denied') {
+      // Unpublished storefront owned by another tenant denies public get — treat slug as taken
       return false;
+    }
+    if (code === 'unavailable' || code === 'deadline-exceeded') {
+      throw new AppServiceError(
+        code,
+        'Unable to verify slug availability right now. Please check your connection and try again.',
+        error instanceof Error ? error.message : String(error),
+        OperationType.GET,
+        path
+      );
     }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
 /**
- * Atomically creates a multi-tenant restaurant workspace.
+ * Atomically creates a multi-tenant restaurant workspace, OWNER staff record,
+ * public storefront record, and user membership index in a single writeBatch.
  */
 export async function createRestaurant(
   user: User,
-  input: CreateRestaurantInput
+  input: CreateRestaurantInput,
+  options?: CreateRestaurantOptions
 ): Promise<{ restaurantId: string; slug: string }> {
-  const validationErrors = validateCreateRestaurantInput(input);
-  const firstError = Object.values(validationErrors)[0];
-  if (firstError) {
-    throw new AppServiceError('validation-error', firstError);
-  }
-
-  const sanitized = sanitizeCreateRestaurantInput(input);
-
-  const available = await checkSlugAvailability(sanitized.slug);
-  if (!available) {
+  const uid = user?.uid?.trim();
+  const activeAuthUser = auth.currentUser;
+  if (!uid || !activeAuthUser || activeAuthUser.uid !== uid) {
+    logRestaurantCreateDiag('verify-auth', 'auth/currentUser', 'unauthenticated');
     throw new AppServiceError(
-      'slug-taken',
-      `The menu address "/menu/${sanitized.slug}" is already taken. Please choose another slug.`
+      'unauthenticated',
+      'Your sign-in session is missing or expired. Please sign in again before creating a restaurant.'
     );
   }
 
-  const restaurantRef = doc(collection(db, 'restaurants'));
-  const restaurantId = restaurantRef.id;
-  const staffRef = doc(db, 'restaurants', restaurantId, 'staff', user.uid);
-  const publicRef = doc(db, 'publicRestaurants', sanitized.slug);
-  const membershipRef = doc(db, 'userMemberships', user.uid, 'restaurants', restaurantId);
+  const existingPromise = inFlightCreateByUid.get(uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
 
-  const ownerName = (user.displayName || user.email?.split('@')[0] || 'Owner')
-    .trim()
-    .slice(0, VALIDATION_LIMITS.USER_NAME_MAX);
-  const ownerEmail = (user.email || '').trim().slice(0, VALIDATION_LIMITS.EMAIL_MAX);
+  const run = (async (): Promise<{ restaurantId: string; slug: string }> => {
+    // 1. Validate inputs
+    const validationErrors = validateCreateRestaurantInput(input);
+    const firstError = Object.values(validationErrors)[0];
+    if (firstError) {
+      throw new AppServiceError('validation-error', firstError);
+    }
 
-  const now = serverTimestamp();
-  const batch = writeBatch(db);
+    const ownerEmail = (activeAuthUser.email || user.email || '')
+      .trim()
+      .slice(0, VALIDATION_LIMITS.EMAIL_MAX);
+    if (ownerEmail.length < 3) {
+      throw new AppServiceError(
+        'validation-error',
+        'A valid account email is required to register as restaurant Owner.'
+      );
+    }
 
-  batch.set(restaurantRef, {
-    restaurantId,
-    ownerId: user.uid,
-    name: sanitized.name,
-    slug: sanitized.slug,
-    description: sanitized.description,
-    logoUrl: sanitized.logoUrl,
-    coverImageUrl: sanitized.coverImageUrl,
-    phone: sanitized.phone,
-    email: sanitized.email || ownerEmail,
-    address: sanitized.address,
-    city: sanitized.city,
-    state: sanitized.state,
-    country: sanitized.country,
-    currency: sanitized.currency,
-    timezone: sanitized.timezone,
-    isPublished: sanitized.isPublished,
-    isOpen: sanitized.isOpen,
-    createdAt: now,
-    updatedAt: now,
-  });
+    const sanitized = sanitizeCreateRestaurantInput(input);
 
-  batch.set(staffRef, {
-    uid: user.uid,
-    restaurantId,
-    name: ownerName,
-    email: ownerEmail,
-    role: UserRole.OWNER,
-    status: MemberStatus.ACTIVE,
-    createdAt: now,
-    updatedAt: now,
-  });
+    // 2. Check whether user already has a restaurant membership (prevents accidental duplicate first-owner writes)
+    const membershipsPath = `userMemberships/${uid}/restaurants`;
+    logRestaurantCreateDiag('check-existing-membership', membershipsPath);
+    try {
+      const existingMemberships = await getUserMemberships(uid);
+      if (!options?.allowAdditional && existingMemberships.length > 0) {
+        logRestaurantCreateDiag('check-existing-membership', membershipsPath, 'restaurant-exists');
+        throw new AppServiceError(
+          'restaurant-exists',
+          `You already have a restaurant workspace (${existingMemberships[0].restaurantName}).`,
+          undefined,
+          OperationType.LIST,
+          membershipsPath
+        );
+      }
+    } catch (error) {
+      if (error instanceof AppServiceError) throw error;
+      const code = getFirebaseErrorCode(error);
+      logRestaurantCreateDiag('check-existing-membership', membershipsPath, code);
+      if (code === 'unavailable' || code === 'deadline-exceeded') {
+        throw new AppServiceError(
+          code,
+          'Unable to reach Firestore to check existing workspaces. Check your connection and try again.',
+          error instanceof Error ? error.message : String(error),
+          OperationType.LIST,
+          membershipsPath
+        );
+      }
+      throw new AppServiceError(
+        code,
+        'Could not check your existing restaurant memberships before creating a new restaurant.',
+        error instanceof Error ? error.message : String(error),
+        OperationType.LIST,
+        membershipsPath
+      );
+    }
 
-  batch.set(publicRef, {
-    restaurantId,
-    ownerId: user.uid,
-    name: sanitized.name,
-    slug: sanitized.slug,
-    description: sanitized.description,
-    logoUrl: sanitized.logoUrl,
-    coverImageUrl: sanitized.coverImageUrl,
-    city: sanitized.city,
-    state: sanitized.state,
-    country: sanitized.country,
-    currency: sanitized.currency,
-    timezone: sanitized.timezone,
-    isPublished: sanitized.isPublished,
-    isOpen: sanitized.isOpen,
-    createdAt: now,
-    updatedAt: now,
-  });
+    // 3. Ensure user profile exists in /users/{uid} (non-blocking if already synced)
+    logRestaurantCreateDiag('sync-user-profile', `users/${uid}`);
+    await syncUserProfile(activeAuthUser);
 
-  batch.set(membershipRef, {
-    restaurantId,
-    restaurantName: sanitized.name,
-    restaurantSlug: sanitized.slug,
-    role: UserRole.OWNER,
-    status: MemberStatus.ACTIVE,
-    createdAt: now,
-    updatedAt: now,
-  });
+    // 4. Single-document slug availability check (zero collection listing)
+    const slugPath = `publicRestaurants/${sanitized.slug}`;
+    const available = await checkSlugAvailability(sanitized.slug);
+    if (!available) {
+      logRestaurantCreateDiag('check-slug-availability', slugPath, 'slug-taken');
+      throw new AppServiceError(
+        'slug-taken',
+        `The menu address "/menu/${sanitized.slug}" is already taken. Please choose another slug.`
+      );
+    }
 
+    // 5. Prepare atomic 4-document writeBatch (restaurant + OWNER staff + public storefront + user membership)
+    const restaurantRef = doc(collection(db, 'restaurants'));
+    const restaurantId = restaurantRef.id;
+    const staffRef = doc(db, 'restaurants', restaurantId, 'staff', uid);
+    const publicRef = doc(db, 'publicRestaurants', sanitized.slug);
+    const membershipRef = doc(db, 'userMemberships', uid, 'restaurants', restaurantId);
+
+    const ownerName = (
+      activeAuthUser.displayName?.trim() ||
+      user.displayName?.trim() ||
+      ownerEmail.split('@')[0]?.trim() ||
+      'Owner'
+    ).slice(0, VALIDATION_LIMITS.USER_NAME_MAX);
+
+    const now = serverTimestamp();
+    const batch = writeBatch(db);
+
+    batch.set(restaurantRef, {
+      restaurantId,
+      ownerId: uid,
+      name: sanitized.name,
+      slug: sanitized.slug,
+      description: sanitized.description,
+      logoUrl: sanitized.logoUrl,
+      coverImageUrl: sanitized.coverImageUrl,
+      phone: sanitized.phone,
+      email: sanitized.email || ownerEmail,
+      address: sanitized.address,
+      city: sanitized.city,
+      state: sanitized.state,
+      country: sanitized.country,
+      currency: sanitized.currency,
+      timezone: sanitized.timezone,
+      isPublished: sanitized.isPublished,
+      isOpen: sanitized.isOpen,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    batch.set(staffRef, {
+      uid,
+      restaurantId,
+      name: ownerName,
+      email: ownerEmail,
+      role: UserRole.OWNER,
+      status: MemberStatus.ACTIVE,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    batch.set(publicRef, {
+      restaurantId,
+      ownerId: uid,
+      name: sanitized.name,
+      slug: sanitized.slug,
+      description: sanitized.description,
+      logoUrl: sanitized.logoUrl,
+      coverImageUrl: sanitized.coverImageUrl,
+      city: sanitized.city,
+      state: sanitized.state,
+      country: sanitized.country,
+      currency: sanitized.currency,
+      timezone: sanitized.timezone,
+      isPublished: sanitized.isPublished,
+      isOpen: sanitized.isOpen,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    batch.set(membershipRef, {
+      restaurantId,
+      restaurantName: sanitized.name,
+      restaurantSlug: sanitized.slug,
+      role: UserRole.OWNER,
+      status: MemberStatus.ACTIVE,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const batchPaths = [
+      `restaurants/${restaurantId}`,
+      `restaurants/${restaurantId}/staff/${uid}`,
+      slugPath,
+      `userMemberships/${uid}/restaurants/${restaurantId}`,
+    ].join(', ');
+
+    logRestaurantCreateDiag('commit-batch', batchPaths);
+
+    try {
+      await batch.commit();
+      logRestaurantCreateDiag('completed', `restaurants/${restaurantId}`);
+      return { restaurantId, slug: sanitized.slug };
+    } catch (error) {
+      const code = getFirebaseErrorCode(error);
+      logRestaurantCreateDiag('commit-batch', batchPaths, code);
+
+      if (code === 'already-exists') {
+        throw new AppServiceError(
+          'slug-taken',
+          `The menu address "/menu/${sanitized.slug}" was just claimed. Please choose another slug.`,
+          error instanceof Error ? error.message : String(error),
+          OperationType.CREATE,
+          slugPath
+        );
+      }
+
+      if (code === 'unavailable' || code === 'deadline-exceeded') {
+        throw new AppServiceError(
+          code,
+          'Could not save your restaurant because Firestore is currently unreachable. Please check your connection and try again.',
+          error instanceof Error ? error.message : String(error),
+          OperationType.CREATE,
+          `restaurants/${restaurantId}`
+        );
+      }
+
+      if (code === 'unauthenticated') {
+        throw new AppServiceError(
+          'unauthenticated',
+          'Your authentication session expired. Please sign in again and retry.',
+          error instanceof Error ? error.message : String(error),
+          OperationType.CREATE,
+          `restaurants/${restaurantId}`
+        );
+      }
+
+      if (code === 'resource-exhausted') {
+        throw new AppServiceError(
+          'resource-exhausted',
+          'The Firebase database daily quota has been reached. Please try again later.',
+          error instanceof Error ? error.message : String(error),
+          OperationType.CREATE,
+          `restaurants/${restaurantId}`
+        );
+      }
+
+      if (code === 'permission-denied') {
+        // Distinguish slug race condition from genuine security-rule rejection
+        const slugStillAvailable = await checkSlugAvailability(sanitized.slug).catch(() => true);
+        if (!slugStillAvailable) {
+          throw new AppServiceError(
+            'slug-taken',
+            `The menu address "/menu/${sanitized.slug}" was just taken. Please pick another slug.`,
+            error instanceof Error ? error.message : String(error),
+            OperationType.CREATE,
+            slugPath
+          );
+        }
+        throw new AppServiceError(
+          'permission-denied',
+          'Firestore rejected restaurant creation under the active security rules. Verify your account is signed in and try again.',
+          error instanceof Error ? error.message : String(error),
+          OperationType.CREATE,
+          `restaurants/${restaurantId}`
+        );
+      }
+
+      handleFirestoreError(error, OperationType.CREATE, `restaurants/${restaurantId}`);
+    }
+  })();
+
+  inFlightCreateByUid.set(uid, run);
   try {
-    await batch.commit();
-    return { restaurantId, slug: sanitized.slug };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `restaurants/${restaurantId}`);
+    return await run;
+  } finally {
+    inFlightCreateByUid.delete(uid);
   }
 }
 

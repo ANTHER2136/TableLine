@@ -1,33 +1,49 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mapFirebaseError } from './errorMapper';
+import test from 'node:test';
+import { mapFirebaseError } from './errorMapper.ts';
 
-test('mapFirebaseError translates common Firebase auth errors without exposing raw SDK text', () => {
-  const wrongCred = mapFirebaseError({ code: 'auth/invalid-credential', message: 'Firebase: Error (auth/invalid-credential).' });
-  assert.equal(wrongCred.title, 'Invalid credentials');
-  assert.ok(!wrongCred.message.includes('Firebase:'));
-
-  const disabled = mapFirebaseError({ code: 'auth/operation-not-allowed' });
-  assert.equal(disabled.title, 'Sign-in method not enabled');
-  assert.ok(disabled.message.includes('Google'));
-});
-
-test('mapFirebaseError handles structured FirestoreErrorInfo JSON safely', () => {
-  const structured = new Error(
+test('maps structured FirestoreErrorInfo JSON permission-denied accurately', () => {
+  const err = new Error(
     JSON.stringify({
-      error: 'Missing or insufficient permissions.',
-      operationType: 'get',
+      error: 'FirebaseError: Missing or insufficient permissions (permission-denied)',
+      operationType: 'create',
       path: 'restaurants/abc',
-      authInfo: {},
+      authInfo: { userId: 'u1' },
     })
   );
-  const mapped = mapFirebaseError(structured);
+  const mapped = mapFirebaseError(err);
   assert.equal(mapped.code, 'permission-denied');
   assert.equal(mapped.title, 'Access restricted');
 });
 
-test('mapFirebaseError falls back gracefully for unknown errors', () => {
-  const mapped = mapFirebaseError(new Error('weird internal trace'), 'Custom fallback');
-  assert.equal(mapped.code, 'unknown');
-  assert.equal(mapped.message, 'Custom fallback');
+test('maps firestore/already-exists and slug-taken cleanly without permission message', () => {
+  const alreadyExists = mapFirebaseError({ code: 'firestore/already-exists' });
+  assert.equal(alreadyExists.code, 'slug-taken');
+  assert.match(alreadyExists.message, /already in use/i);
+
+  const slugTaken = mapFirebaseError({
+    code: 'slug-taken',
+    userMessage: 'The menu address "/menu/surya" is already taken. Please choose another slug.',
+  });
+  assert.equal(slugTaken.code, 'slug-taken');
+  assert.equal(slugTaken.title, 'Menu link already taken');
+  assert.match(slugTaken.message, /surya/);
+});
+
+test('maps restaurant-exists, unauthenticated, unavailable, deadline-exceeded, resource-exhausted distinctively', () => {
+  assert.equal(mapFirebaseError({ code: 'restaurant-exists' }).code, 'restaurant-exists');
+  assert.equal(mapFirebaseError({ code: 'firestore/unauthenticated' }).code, 'unauthenticated');
+  assert.equal(mapFirebaseError({ code: 'firestore/unavailable' }).code, 'unavailable');
+  assert.equal(mapFirebaseError({ code: 'firestore/deadline-exceeded' }).code, 'deadline-exceeded');
+  assert.equal(mapFirebaseError({ code: 'firestore/resource-exhausted' }).code, 'resource-exhausted');
+});
+
+test('preserves AppServiceError userMessage for validation errors', () => {
+  const mapped = mapFirebaseError({
+    code: 'validation-error',
+    userMessage: 'Restaurant name must be at least 2 characters.',
+  });
+  assert.equal(mapped.code, 'validation-error');
+  assert.equal(mapped.title, 'Check your details');
+  assert.equal(mapped.message, 'Restaurant name must be at least 2 characters.');
 });

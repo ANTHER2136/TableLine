@@ -29,7 +29,11 @@ export function normalizeFirestoreDatabaseId(value: string | undefined): string 
     lower === 'null' ||
     lower === 'undefined' ||
     lower === 'default' ||
-    lower === '(default)'
+    lower === '(default)' ||
+    lower === 'na' ||
+    lower === 'n/a' ||
+    lower === 'empty' ||
+    lower === '-'
   ) {
     return undefined;
   }

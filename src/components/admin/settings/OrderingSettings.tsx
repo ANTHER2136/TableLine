@@ -7,6 +7,7 @@ import {
   normalizeOrderingSettings,
   ORDERING_PAUSE_PRESETS,
 } from '../../../services/restaurantStatusService';
+import { mapFirebaseError } from '../../../utils/errorMapper';
 import type { OrderingSettings as OrderingSettingsModel, Restaurant } from '../../../types/models';
 
 export interface OrderingSettingsProps {
@@ -134,7 +135,7 @@ export function OrderingSettings({ restaurant, onDirtyChange }: OrderingSettings
       onDirtyChange(false);
       toast.success('Saved successfully', 'Customer ordering settings have been updated.');
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to save ordering settings.';
+      const message = mapFirebaseError(err, 'Unable to save ordering settings.').message;
       setSubmitError(message);
       toast.error('Save failed', message);
     }
@@ -147,7 +148,7 @@ export function OrderingSettings({ restaurant, onDirtyChange }: OrderingSettings
       setPauseReason('');
       toast.info('Ordering paused', 'New customer orders are temporarily paused.');
     } catch (err) {
-      toast.error('Action failed', err instanceof Error ? err.message : 'Please try again.');
+      toast.error('Action failed', mapFirebaseError(err, 'Please try again.').message);
     }
   };
 
@@ -156,7 +157,7 @@ export function OrderingSettings({ restaurant, onDirtyChange }: OrderingSettings
       await toggleOrderingPaused(false, '');
       toast.success('Ordering resumed', 'Customers can place orders again.');
     } catch (err) {
-      toast.error('Action failed', err instanceof Error ? err.message : 'Please try again.');
+      toast.error('Action failed', mapFirebaseError(err, 'Please try again.').message);
     }
   };
 

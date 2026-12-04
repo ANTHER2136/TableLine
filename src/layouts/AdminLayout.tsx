@@ -141,7 +141,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
               : 'Workspace setup'}
           </span>
           <Link
-            to={ROUTES.ONBOARDING}
+            to={`${ROUTES.ONBOARDING}?new=1`}
+            state={{ allowNew: true }}
             onClick={() => setMobileMenuOpen(false)}
             className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:text-emerald-800 whitespace-nowrap"
           >

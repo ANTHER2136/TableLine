@@ -8,6 +8,7 @@ import {
   validateGeneralSettings,
   type GeneralSettingsErrors,
 } from '../../../utils/settingsValidators';
+import { mapFirebaseError } from '../../../utils/errorMapper';
 import { generateSlug } from '../../../utils/slug';
 
 const CURRENCY_OPTIONS = [
@@ -175,7 +176,7 @@ export function GeneralSettings({ restaurant, onDirtyChange }: GeneralSettingsPr
           : 'General restaurant settings have been saved.'
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to save general settings.';
+      const message = mapFirebaseError(err, 'Unable to save general settings.').message;
       setSubmitError(message);
       toast.error('Save failed', message);
     }

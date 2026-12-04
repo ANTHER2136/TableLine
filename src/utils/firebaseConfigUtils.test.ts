@@ -75,3 +75,17 @@ test('hasProvisionedFirebaseStorageBucket returns true for user-owned projects i
   );
   assert.equal(hasProvisionedFirebaseStorageBucket(missingBucket), false);
 });
+
+test('resolveFirebaseRuntimeConfig treats NA, N/A, -, and empty database IDs as default database', () => {
+  for (const placeholder of ['NA', 'na', 'N/A', '-', 'empty', '(default)', 'Blank']) {
+    const resolved = resolveFirebaseRuntimeConfig(
+      { ...SAMPLE_PROD_ENV_CONFIG, firestoreDatabaseId: placeholder },
+      SAMPLE_APPLET_CONFIG
+    );
+    assert.equal(
+      resolved.firestoreDatabaseId,
+      undefined,
+      `Expected placeholder "${placeholder}" to resolve to undefined`
+    );
+  }
+});

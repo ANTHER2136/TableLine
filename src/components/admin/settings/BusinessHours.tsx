@@ -12,6 +12,7 @@ import {
   normalizeBusinessHours,
   validateWeeklyBusinessHours,
 } from '../../../services/restaurantStatusService';
+import { mapFirebaseError } from '../../../utils/errorMapper';
 import type {
   DayOfWeek,
   ManualStatusOverride,
@@ -210,7 +211,7 @@ export function BusinessHours({ restaurant, onDirtyChange }: BusinessHoursProps)
         'Business hours and operating status have been updated.'
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to save business hours.';
+      const message = mapFirebaseError(err, 'Unable to save business hours.').message;
       setSubmitError(message);
       toast.error('Save failed', message);
     }

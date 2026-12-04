@@ -4,6 +4,7 @@ import { Badge, Button, Card } from '../../ui';
 import { useRestaurantSettings } from '../../../hooks/useRestaurantSettings';
 import { useToast } from '../../../hooks/useToast';
 import { readLocalSoundPreference } from '../../../services/settingsService';
+import { mapFirebaseError } from '../../../utils/errorMapper';
 import type {
   NotificationSettings as NotificationSettingsModel,
   Restaurant,
@@ -127,8 +128,7 @@ export function NotificationSettings({
         'Notification settings synced across Orders and Kitchen Display.'
       );
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to save notification settings.';
+      const message = mapFirebaseError(err, 'Unable to save notification settings.').message;
       setSubmitError(message);
       toast.error('Save failed', message);
     }

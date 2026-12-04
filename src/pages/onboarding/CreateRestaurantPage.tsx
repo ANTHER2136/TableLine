@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, CheckCircle2, Search, XCircle } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { AlertCircle, ArrowLeft, CheckCircle2, Search, Store, XCircle } from 'lucide-react';
 import {
   CURRENCY_OPTIONS,
   DEFAULT_RESTAURANT_CONFIG,
@@ -22,6 +22,16 @@ export function CreateRestaurantPage() {
   const { user, memberships, refreshMemberships } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const searchParams = new URLSearchParams(location.search);
+  const requestedNew =
+    searchParams.get('new') === '1' ||
+    Boolean((location.state as { allowNew?: boolean } | null)?.allowNew);
+
+  const [allowAdditionalOverride, setAllowAdditionalOverride] = useState(false);
+  const allowAdditional = requestedNew || allowAdditionalOverride;
+  const hasExistingWorkspace = memberships.length > 0 && !allowAdditional;
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -38,6 +48,7 @@ export function CreateRestaurantPage() {
   const [fieldErrors, setFieldErrors] = useState<ValidationErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const effectiveSlug = slugTouched ? generateSlug(slug) : generateSlug(name);
 
@@ -90,7 +101,7 @@ export function CreateRestaurantPage() {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!user) return;
+    if (!user || submittingRef.current) return;
     setFormError(null);
 
     const payload = {
@@ -108,9 +119,10 @@ export function CreateRestaurantPage() {
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
-      const created = await createRestaurant(user, payload);
+      const created = await createRestaurant(user, payload, { allowAdditional });
       await refreshMemberships(created.restaurantId);
       toast.success(
         'Restaurant created successfully.',
@@ -119,11 +131,18 @@ export function CreateRestaurantPage() {
       navigate(ROUTES.ADMIN, { replace: true });
     } catch (err) {
       const mapped = mapFirebaseError(err);
+      if (mapped.code === 'restaurant-exists') {
+        await refreshMemberships();
+        toast.info(mapped.title, mapped.message);
+        navigate(ROUTES.ADMIN, { replace: true });
+        return;
+      }
       setFormError(mapped.message);
       if (mapped.code === 'slug-taken') {
         setSlugStatus('taken');
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -156,6 +175,35 @@ export function CreateRestaurantPage() {
           </p>
         </div>
 
+        {hasExistingWorkspace ? (
+          <Card padding="lg" className="space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                <Store className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900">
+                  You already have a restaurant workspace
+                </h2>
+                <p className="mt-1 text-sm text-zinc-600">
+                  Signed-in workspace <span className="font-medium text-zinc-900">{memberships[0].restaurantName}</span> is ready in your admin dashboard.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <ButtonLink to={ROUTES.ADMIN} variant="primary">
+                Open Admin Dashboard
+              </ButtonLink>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setAllowAdditionalOverride(true)}
+              >
+                Create another restaurant
+              </Button>
+            </div>
+          </Card>
+        ) : (
         <Card padding="lg">
           {formError && (
             <div
@@ -308,6 +356,7 @@ export function CreateRestaurantPage() {
             </div>
           </form>
         </Card>
+        )}
       </main>
     </div>
   );
