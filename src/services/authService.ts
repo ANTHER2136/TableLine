@@ -44,6 +44,15 @@ export async function syncUserProfile(user: User, fallbackName?: string): Promis
       });
     }
   } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '').toLowerCase()
+        : '';
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (code.includes('permission-denied') || msg.includes('permission')) {
+      console.warn('Could not sync user profile document; continuing authentication.');
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, profilePath);
   }
 }

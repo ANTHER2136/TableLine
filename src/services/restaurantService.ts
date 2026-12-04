@@ -40,6 +40,14 @@ export async function checkSlugAvailability(rawSlug: string): Promise<boolean> {
     const snap = await getDoc(doc(db, 'publicRestaurants', slug));
     return !snap.exists();
   } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '').toLowerCase()
+        : '';
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (code.includes('permission-denied') || msg.includes('permission')) {
+      return false;
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
