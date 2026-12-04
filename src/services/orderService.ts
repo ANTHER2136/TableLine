@@ -1249,9 +1249,6 @@ function assertStaffOrderAuth(restaurantId: string, order: Order, actor: OrderAc
   if (!auth.currentUser || auth.currentUser.uid !== actor.uid) {
     throw new Error('You must be signed in to update orders.');
   }
-  if (!auth.currentUser.emailVerified) {
-    throw new Error('Please verify your email address before updating orders.');
-  }
   if (!restaurantId || order.restaurantId !== restaurantId) {
     throw new Error('This order does not belong to the active restaurant.');
   }

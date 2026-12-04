@@ -1044,7 +1044,7 @@ service cloud.firestore {
         (request.auth.uid == uid || isPlatformAdmin());
       allow list: if false;
 
-      allow create: if isVerifiedUser() &&
+      allow create: if isSignedIn() &&
         isValidId(uid) &&
         request.auth.uid == uid &&
         isValidUserProfile(incoming()) &&
@@ -1052,7 +1052,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(uid) &&
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
@@ -1077,7 +1077,7 @@ service cloud.firestore {
         (request.auth.uid == uid || isRestaurantAdmin(restaurantId) || isPlatformAdmin());
       allow list: if isSignedIn() && request.auth.uid == uid;
 
-      allow create: if isVerifiedUser() &&
+      allow create: if isSignedIn() &&
         isValidId(uid) &&
         isValidId(restaurantId) &&
         isValidUserMembership(incoming()) &&
@@ -1097,6 +1097,7 @@ service cloud.firestore {
           ) ||
           // Invited staff claiming their verified invitation atomically alongside staff/{uid}
           (
+            isVerifiedUser() &&
             request.auth.uid == uid &&
             incoming().role != 'OWNER' &&
             incoming().status == 'ACTIVE' &&
@@ -1106,7 +1107,7 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(uid) &&
         isValidId(restaurantId) &&
         isValidUserMembership(incoming()) &&
@@ -1139,17 +1140,17 @@ service cloud.firestore {
     // /staffInviteLookup/{lookupId} — Email-Scoped Staff Invite Discovery
     // -------------------------------------------------------------------------
     match /staffInviteLookup/{lookupId} {
-      allow get: if isVerifiedUser() && isValidId(lookupId) && (
+      allow get: if isSignedIn() && isValidId(lookupId) && (
         isPlatformAdmin() ||
         resource == null ||
-        existing().email == request.auth.token.email.lower() ||
+        (isVerifiedUser() && existing().email == request.auth.token.email.lower()) ||
         isRestaurantAdmin(existing().restaurantId)
       );
 
       allow list: if isVerifiedUser() &&
         resource.data.email == request.auth.token.email.lower();
 
-      allow create: if isVerifiedUser() &&
+      allow create: if isSignedIn() &&
         isValidId(lookupId) &&
         isValidStaffInviteLookup(incoming()) &&
         incoming().id == lookupId &&
@@ -1160,7 +1161,7 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/restaurants/$(incoming().restaurantId)/staffInvites/$(incoming().inviteId)) &&
         (isRestaurantAdmin(incoming().restaurantId) || isPlatformAdmin());
 
-      allow update: if isVerifiedUser() &&
+      allow update: if isSignedIn() &&
         isValidId(lookupId) &&
         isValidStaffInviteLookup(incoming()) &&
         incoming().id == existing().id &&
@@ -1177,6 +1178,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'restaurantName', 'restaurantSlug', 'updatedAt'])
           ) ||
           (
+            isVerifiedUser() &&
             existing().status == 'PENDING' &&
             existing().email == request.auth.token.email.lower() &&
             incoming().status == 'ACTIVE' &&
@@ -1185,7 +1187,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerifiedUser() && isValidId(lookupId) && (
+      allow delete: if isSignedIn() && isValidId(lookupId) && (
         isPlatformAdmin() ||
         isRestaurantAdmin(existing().restaurantId)
       );
@@ -1204,7 +1206,7 @@ service cloud.firestore {
       );
       allow list: if false;
 
-      allow create: if isVerifiedUser() &&
+      allow create: if isSignedIn() &&
         isValidSlug(slug) &&
         isValidPublicRestaurant(incoming()) &&
         incoming().slug == slug &&
@@ -1269,7 +1271,6 @@ service cloud.firestore {
             (isPlatformAdmin() || isRestaurantManagerForData(existing().restaurantId, existing()))
           ) ||
           (
-            isVerifiedUser() &&
             isValidPublicRestaurant(incoming()) &&
             (
               isPlatformAdmin() ||
@@ -1287,7 +1288,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerifiedUser() && isValidSlug(slug) && (
+      allow delete: if isSignedIn() && isValidSlug(slug) && (
         isPlatformAdmin() ||
         isRestaurantAdmin(existing().restaurantId)
       );
@@ -1303,7 +1304,7 @@ service cloud.firestore {
       );
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
 
-      allow create: if isVerifiedUser() &&
+      allow create: if isSignedIn() &&
         isValidId(restaurantId) &&
         isValidRestaurant(incoming()) &&
         incoming().restaurantId == restaurantId &&
@@ -1358,7 +1359,6 @@ service cloud.firestore {
             (isPlatformAdmin() || isRestaurantManagerForData(restaurantId, existing()))
           ) ||
           (
-            isVerifiedUser() &&
             isValidRestaurant(incoming()) &&
             (
               isPlatformAdmin() ||
@@ -1403,7 +1403,7 @@ service cloud.firestore {
           isPlatformAdmin()
         );
 
-        allow create: if isVerifiedUser() &&
+        allow create: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(staffUid) &&
           isValidStaffMember(incoming()) &&
@@ -1423,6 +1423,7 @@ service cloud.firestore {
             ) ||
             // Invited staff member claiming their verified pending invitation (role & customPermissions locked to invite)
             (
+              isVerifiedUser() &&
               request.auth.uid == staffUid &&
               incoming().role != 'OWNER' &&
               incoming().status == 'ACTIVE' &&
@@ -1440,7 +1441,7 @@ service cloud.firestore {
             )
           );
 
-        allow update: if isVerifiedUser() &&
+        allow update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(staffUid) &&
           isValidStaffMember(incoming()) &&
@@ -1484,7 +1485,7 @@ service cloud.firestore {
         allow list: if isSignedIn() && resource.data.restaurantId == restaurantId &&
           (isRestaurantAdmin(restaurantId) || isPlatformAdmin());
 
-        allow create: if isVerifiedUser() &&
+        allow create: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(inviteId) &&
           isValidStaffInvite(incoming()) &&
@@ -1498,7 +1499,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
           (isRestaurantAdmin(restaurantId) || isPlatformAdmin());
 
-        allow update: if isVerifiedUser() &&
+        allow update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(inviteId) &&
           isValidStaffInvite(incoming()) &&
@@ -1518,6 +1519,7 @@ service cloud.firestore {
               ])
             ) ||
             (
+              isVerifiedUser() &&
               existing().status == 'PENDING' &&
               existing().email == request.auth.token.email.lower() &&
               incoming().status == 'ACTIVE' &&
@@ -1527,7 +1529,7 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isVerifiedUser() && isValidId(restaurantId) && isValidId(inviteId) &&
+        allow delete: if isSignedIn() && isValidId(restaurantId) && isValidId(inviteId) &&
           (isRestaurantAdmin(restaurantId) || isPlatformAdmin());
       }
 
@@ -1572,7 +1574,7 @@ service cloud.firestore {
           isPlatformAdmin()
         );
 
-        allow create: if isVerifiedUser() &&
+        allow create: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(categoryId) &&
           isValidMenuCategory(incoming()) &&
@@ -1583,7 +1585,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
           (canManageMenu(restaurantId) || isPlatformAdmin());
 
-        allow update: if isVerifiedUser() &&
+        allow update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(categoryId) &&
           isValidMenuCategory(incoming()) &&
@@ -1601,7 +1603,7 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isVerifiedUser() && isValidId(restaurantId) && isValidId(categoryId) &&
+        allow delete: if isSignedIn() && isValidId(restaurantId) && isValidId(categoryId) &&
           (canManageMenu(restaurantId) || isPlatformAdmin());
       }
 
@@ -1621,7 +1623,7 @@ service cloud.firestore {
           isPlatformAdmin()
         );
 
-        allow create: if isVerifiedUser() &&
+        allow create: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(menuItemId) &&
           isValidMenuItem(incoming()) &&
@@ -1632,7 +1634,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
           (canManageMenu(restaurantId) || isPlatformAdmin());
 
-        allow update: if isVerifiedUser() &&
+        allow update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(menuItemId) &&
           isValidMenuItem(incoming()) &&
@@ -1652,7 +1654,7 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isVerifiedUser() && isValidId(restaurantId) && isValidId(menuItemId) &&
+        allow delete: if isSignedIn() && isValidId(restaurantId) && isValidId(menuItemId) &&
           (canManageMenu(restaurantId) || isPlatformAdmin());
       }
 
@@ -1666,7 +1668,7 @@ service cloud.firestore {
         allow list: if isSignedIn() && resource.data.restaurantId == restaurantId &&
           (canManageMenu(restaurantId) || isPlatformAdmin());
 
-        allow create: if isVerifiedUser() &&
+        allow create: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(scanId) &&
           isValidMenuScan(incoming()) &&
@@ -1678,7 +1680,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
           (canManageMenu(restaurantId) || isPlatformAdmin());
 
-        allow update: if isVerifiedUser() &&
+        allow update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(scanId) &&
           isValidMenuScan(incoming()) &&
@@ -1711,7 +1713,7 @@ service cloud.firestore {
         allow list: if isSignedIn() && resource.data.restaurantId == restaurantId &&
           (isActiveStaff(restaurantId) || isPlatformAdmin());
 
-        allow create: if isVerifiedUser() &&
+        allow create: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(tableId) &&
           isValidRestaurantTable(incoming()) &&
@@ -1723,7 +1725,7 @@ service cloud.firestore {
           existsAfter(/databases/$(database)/documents/restaurants/$(restaurantId)/publicTableTokens/$(incoming().qrToken)) &&
           (canManageTables(restaurantId) || isPlatformAdmin());
 
-        allow update: if isVerifiedUser() &&
+        allow update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidId(tableId) &&
           isValidRestaurantTable(incoming()) &&
@@ -1747,7 +1749,7 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isVerifiedUser() && isValidId(restaurantId) && isValidId(tableId) &&
+        allow delete: if isSignedIn() && isValidId(restaurantId) && isValidId(tableId) &&
           (isRestaurantAdmin(restaurantId) || isPlatformAdmin());
       }
 
@@ -1758,7 +1760,7 @@ service cloud.firestore {
         allow get: if isValidId(restaurantId) && isValidQrToken(qrToken);
         allow list: if false;
 
-        allow create: if isVerifiedUser() &&
+        allow create: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidQrToken(qrToken) &&
           isValidPublicTableToken(incoming()) &&
@@ -1769,7 +1771,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
           (canManageTables(restaurantId) || isPlatformAdmin());
 
-        allow update: if isVerifiedUser() &&
+        allow update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidQrToken(qrToken) &&
           isValidPublicTableToken(incoming()) &&
@@ -1786,7 +1788,7 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isVerifiedUser() && isValidId(restaurantId) && isValidQrToken(qrToken) && (
+        allow delete: if isSignedIn() && isValidId(restaurantId) && isValidQrToken(qrToken) && (
           isPlatformAdmin() ||
           canManageTables(restaurantId)
         );
@@ -1834,7 +1836,6 @@ service cloud.firestore {
               ])
             ) ||
             (
-              isVerifiedUser() &&
               canManageOrders(restaurantId) &&
               (
                 // Action: Staff Accept (PENDING -> CONFIRMED)
@@ -1961,7 +1962,6 @@ service cloud.firestore {
             ) ||
             // Staff-driven operational status or timer sync
             (
-              isVerifiedUser() &&
               !(existing().status in ['COMPLETED', 'CANCELLED']) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'status', 'preparationTimeMinutes', 'preparationStartedAt',
@@ -1995,7 +1995,7 @@ service cloud.firestore {
           resource.data.restaurantId == restaurantId &&
           (canViewSalesAnalytics(restaurantId) || isPlatformAdmin());
 
-        allow create, update: if isVerifiedUser() &&
+        allow create, update: if isSignedIn() &&
           isValidId(restaurantId) &&
           isValidAnalyticsDateKey(dateKey) &&
           (canManageOrders(restaurantId) || canViewSalesAnalytics(restaurantId) || isPlatformAdmin()) &&

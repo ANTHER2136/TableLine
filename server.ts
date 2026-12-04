@@ -809,13 +809,6 @@ async function createApp() {
         });
       }
 
-      if (!verifiedUser.emailVerified) {
-        return res.status(403).json({
-          code: 'email-not-verified',
-          message: 'Please verify your email address before scanning a menu.',
-        });
-      }
-
       // Per-user rate limiting to protect AI scanner costs and availability
       const scanLimit = apiRateLimiter.check(`scan:${verifiedUser.uid}`, 15, 10 * 60 * 1000);
       if (!scanLimit.allowed) {

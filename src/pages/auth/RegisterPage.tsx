@@ -44,7 +44,7 @@ export function RegisterPage() {
       await register(name, email, password);
       toast.success(
         'Account created',
-        'Verify your email inbox, then set up your restaurant workspace.'
+        'Set up your restaurant workspace to get started.'
       );
       navigate(ROUTES.ONBOARDING, { replace: true });
     } catch (err) {

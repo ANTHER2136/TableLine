@@ -14,7 +14,6 @@ import { mapFirebaseError } from '../../utils/errorMapper';
 import { generateSlug, isValidSlug } from '../../utils/slug';
 import { validateCreateRestaurantInput, type ValidationErrors } from '../../utils/validators';
 import { BrandMark } from '../../components/common/BrandMark';
-import { VerificationNotice } from '../../components/common/VerificationNotice';
 import { Button, ButtonLink, Card, Input, Select } from '../../components/ui';
 
 type SlugStatus = 'idle' | 'checking' | 'available' | 'taken';
@@ -156,8 +155,6 @@ export function CreateRestaurantPage() {
             will automatically be assigned as the restaurant Owner.
           </p>
         </div>
-
-        <VerificationNotice />
 
         <Card padding="lg">
           {formError && (
@@ -305,7 +302,6 @@ export function CreateRestaurantPage() {
                 type="submit"
                 variant="primary"
                 loading={submitting}
-                disabled={!user?.emailVerified}
               >
                 Create Restaurant
               </Button>

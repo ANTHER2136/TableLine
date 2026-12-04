@@ -22,7 +22,7 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
  * Roles are never written to /users/{uid}.
  */
 export async function syncUserProfile(user: User, fallbackName?: string): Promise<void> {
-  if (!user.emailVerified || !user.email) {
+  if (!user.email) {
     return;
   }
 
@@ -60,21 +60,14 @@ export async function registerWithEmail(
     await updateProfile(credential.user, { displayName: trimmedName });
   }
 
-  // Send verification email so user can satisfy verified-write security rules
-  try {
-    await sendEmailVerification(credential.user);
-  } catch {
-    // Non-fatal if verification email rate-limited; UI exposes resend option
-  }
+  await syncUserProfile(credential.user, trimmedName);
 
   return credential.user;
 }
 
 export async function loginWithEmail(email: string, password: string): Promise<User> {
   const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-  if (credential.user.emailVerified) {
-    await syncUserProfile(credential.user);
-  }
+  await syncUserProfile(credential.user);
   return credential.user;
 }
 

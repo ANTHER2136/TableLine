@@ -51,13 +51,6 @@ export async function createRestaurant(
   user: User,
   input: CreateRestaurantInput
 ): Promise<{ restaurantId: string; slug: string }> {
-  if (!user.emailVerified) {
-    throw new AppServiceError(
-      'email-not-verified',
-      'Please verify your email address before creating a restaurant.'
-    );
-  }
-
   const validationErrors = validateCreateRestaurantInput(input);
   const firstError = Object.values(validationErrors)[0];
   if (firstError) {

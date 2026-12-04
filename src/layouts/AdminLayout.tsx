@@ -25,7 +25,6 @@ import { usePermissions } from '../hooks/usePermissions';
 import { useRestaurantStatus } from '../hooks/useRestaurantStatus';
 import { useToast } from '../hooks/useToast';
 import { BrandMark } from '../components/common/BrandMark';
-import { VerificationNotice } from '../components/common/VerificationNotice';
 import { Badge, ButtonLink, ConfirmDialog, Drawer } from '../components/ui';
 
 const NAV_ICON_MAP: Record<string, typeof LayoutDashboard> = {
@@ -303,7 +302,6 @@ export function AdminLayout({ children }: AdminLayoutProps) {
         </header>
 
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-          <VerificationNotice />
           {children}
         </main>
       </div>
